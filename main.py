@@ -460,6 +460,43 @@ async def import_google_drive_image(
     }
 
 
+@app.post("/api/assets/upload")
+async def upload_asset(file: UploadFile = File(...)):
+    original_name = Path(file.filename or "campaign-image").name
+    suffix = Path(original_name).suffix.lower()
+    allowed = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    if suffix not in allowed:
+        raise HTTPException(400, "Upload a PNG, JPG or WEBP image.")
+    if file.content_type and file.content_type not in set(allowed.values()) | {"application/octet-stream"}:
+        raise HTTPException(400, "The selected file is not a supported image.")
+    asset_id = str(uuid4())
+    normalized_suffix = ".jpg" if suffix == ".jpeg" else suffix
+    destination = ASSETS / f"{asset_id}{normalized_suffix}"
+    temporary = destination.with_suffix(destination.suffix + ".part")
+    total = 0
+    try:
+        with open(temporary, "wb") as output:
+            while True:
+                chunk = await file.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 20 * 1024 * 1024:
+                    raise HTTPException(413, "Images must be 20 MB or smaller.")
+                output.write(chunk)
+        if total == 0:
+            raise HTTPException(400, "The selected image is empty.")
+        temporary.replace(destination)
+        os.chmod(destination, 0o600)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+    return {"ok": True, "asset_id": asset_id, "filename": original_name, "bytes": total, "url": f"/api/assets/{asset_id}"}
+
+
 @app.get("/api/assets")
 def list_assets():
     items = []
@@ -1816,7 +1853,9 @@ def cinematic_duplicate_shot(shot_id: str):
 
 
 @app.post("/api/cinematic/projects/{project_id}/render")
-def cinematic_render(project_id: str, asset_id: str = Form("")):
+def cinematic_render(project_id: str, asset_id: str = Form(""),
+                     overlay_width: float = Form(0.30),
+                     overlay_y: float = Form(0.53)):
     with conn() as c:
         project = c.execute("SELECT * FROM cinematic_projects WHERE id=?", (project_id,)).fetchone()
         if not project:
@@ -1892,8 +1931,10 @@ def cinematic_render(project_id: str, asset_id: str = Form("")):
             raise HTTPException(404, "Campaign overlay not found.")
         command += ["-loop", "1", "-i", str(matches[0])]
         filters.append(
-            "[vout][%d:v]overlay=(W-w)/2:H*0.68:shortest=1,format=yuv420p[vfinal]"
-            % len(shots)
+            "[vout][%d:v]scale2ref=w=main_w*%.4f:h=main_h*%.4f[logo][base];"
+            "[base][logo]overlay=(W-w)/2:H*%.4f:shortest=1,format=yuv420p[vfinal]"
+            % (len(shots), max(0.10, min(0.50, overlay_width)),
+               max(0.10, min(0.50, overlay_width)), max(0.30, min(0.75, overlay_y)))
         )
         video_map = "[vfinal]"
     else:
