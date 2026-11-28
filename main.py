@@ -1930,11 +1930,11 @@ def cinematic_render(project_id: str, asset_id: str = Form(""),
         if not matches or not matches[0].is_file():
             raise HTTPException(404, "Campaign overlay not found.")
         command += ["-loop", "1", "-i", str(matches[0])]
+        logo_width_px = int(1080 * max(0.10, min(0.50, overlay_width)))
+        logo_y = max(0.30, min(0.75, overlay_y))
         filters.append(
-            "[vout][%d:v]scale2ref=w=main_w*%.4f:h=main_h*%.4f[logo][base];"
-            "[base][logo]overlay=(W-w)/2:H*%.4f:shortest=1,format=yuv420p[vfinal]"
-            % (len(shots), max(0.10, min(0.50, overlay_width)),
-               max(0.10, min(0.50, overlay_width)), max(0.30, min(0.75, overlay_y)))
+            f"[{len(shots)}:v]scale={logo_width_px}:-1[logo];"
+            f"[vout][logo]overlay=(W-w)/2:H*{logo_y:.4f}:shortest=1,format=yuv420p[vfinal]"
         )
         video_map = "[vfinal]"
     else:
