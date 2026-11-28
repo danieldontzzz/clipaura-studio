@@ -108,9 +108,17 @@ footer{text-align:center;color:#766987;font-size:10px;padding:28px}
  </div>
  <div class="panel">
   <h2>03 — Campaign overlay and export</h2>
-  <label>OPTIONAL FULL-VIDEO IMAGE OVERLAY</label>
+  <label>UPLOAD CAMPAIGN LOGO (PNG / JPG / WEBP)</label>
+  <input id="cinematicOverlayFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp">
+  <div class="actions"><button class="secondary" id="cinematicOverlayUpload" type="button">UPLOAD LOGO FROM IPAD</button></div>
+  <div id="cinematicOverlayStatus" class="muted">Choose an image from Files, then upload it directly into this project.</div>
+  <label>SELECT OVERLAY</label>
   <select id="cinematicOverlay"><option value="">No overlay</option></select>
-  <p class="muted">The overlay is placed at the lower-middle position for the full montage. Stage-one export is silent; music, sound effects and transitions are the next editor upgrade.</p>
+  <div class="grid">
+   <div><label>LOGO WIDTH · <span id="cinematicOverlaySizeValue">30</span>%</label><input id="cinematicOverlaySize" type="range" min="15" max="45" value="30"></div>
+   <div><label>VERTICAL POSITION · <span id="cinematicOverlayYValue">53</span>%</label><input id="cinematicOverlayY" type="range" min="35" max="70" value="53"></div>
+  </div>
+  <p class="muted">Logo stays horizontally centred. Adjust its size and vertical position; preview is applied on export. Your existing worm sign remains part of the source footage.</p>
   <div class="actions"><button class="primary" id="cinematicRender" type="button">RENDER CINEMATIC MP4</button></div>
   <div id="cinematicExport" class="muted"></div>
  </div>
@@ -769,12 +777,30 @@ $('#cinematicShots').addEventListener('click',async e=>{
   try{for(let i=0;i<order.length;i++)await api('/api/cinematic/shots/'+encodeURIComponent(order[i]),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({position:i})});await loadCinematicShots()}catch(err){message('Could not reorder shots: '+err.message)}
  }
 });
+$('#cinematicOverlaySize').addEventListener('input',e=>$('#cinematicOverlaySizeValue').textContent=e.target.value);
+$('#cinematicOverlayY').addEventListener('input',e=>$('#cinematicOverlayYValue').textContent=e.target.value);
+$('#cinematicOverlayUpload').addEventListener('click',async()=>{
+ const file=$('#cinematicOverlayFile').files?.[0];
+ if(!file)return message('Choose your PNG/JPG/WEBP logo first.');
+ const button=$('#cinematicOverlayUpload'),status=$('#cinematicOverlayStatus');
+ button.disabled=true;button.textContent='UPLOADING...';status.textContent='Uploading '+file.name+'...';
+ try{
+  const form=new FormData();form.append('file',file);
+  const result=await api('/api/assets/upload',{method:'POST',body:form});
+  await loadAssets();await populateCinematicOverlays();
+  $('#cinematicOverlay').value=result.asset_id;
+  $('#cinematicOverlayFile').value='';
+  status.textContent='Uploaded: '+result.filename+' · selected for this render.';
+  message('Campaign logo uploaded and selected.');
+ }catch(err){status.textContent='Upload failed: '+err.message;message('Logo upload failed: '+err.message)}
+ finally{button.disabled=false;button.textContent='UPLOAD LOGO FROM IPAD'}
+});
 $('#cinematicRender').addEventListener('click',async()=>{
  if(!cinematicProjectId)return message('Select a project first.');
  const button=$('#cinematicRender'),status=$('#cinematicExport');
  button.disabled=true;button.textContent='RENDERING...';status.textContent='Building the 1080 × 1920 montage. Keep this page open.';
  try{
-  const form=new FormData();if($('#cinematicOverlay').value)form.append('asset_id',$('#cinematicOverlay').value);
+  const form=new FormData();if($('#cinematicOverlay').value)form.append('asset_id',$('#cinematicOverlay').value);form.append('overlay_width',String(Number($('#cinematicOverlaySize').value||30)/100));form.append('overlay_y',String(Number($('#cinematicOverlayY').value||53)/100));
   const r=await api('/api/cinematic/projects/'+encodeURIComponent(cinematicProjectId)+'/render',{method:'POST',body:form});
   status.innerHTML='Render complete · '+r.shot_count+' shots · '+r.duration_seconds+' sec<br><a href="'+esc(r.download)+'">DOWNLOAD CINEMATIC MP4</a>';
   message('Cinematic montage exported successfully.');
