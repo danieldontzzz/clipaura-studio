@@ -722,26 +722,23 @@ async function loadCinematicShots(){
  }catch(e){$('#cinematicShots').textContent='Could not load shots: '+e.message}
 }
 async function sendCinematicShotToChatGPT(shotId,button){
- const original=button.textContent;button.disabled=true;button.textContent='PREPARING VIDEO...';
+ const original=button.textContent;button.disabled=true;button.textContent='PREPARING DOWNLOAD...';
+ let objectUrl='';
  try{
   const response=await fetch('/api/cinematic/shots/'+encodeURIComponent(shotId)+'/download',{credentials:'same-origin'});
   if(!response.ok){let detail='Could not prepare video ('+response.status+').';try{const data=await response.json();detail=data.detail||detail}catch{}throw new Error(detail)}
   const blob=await response.blob();
   const shot=cinematicShots.find(item=>item.id===shotId);
-  const filename=(shot?.filename||'clipaura-video.mp4').replace(/[\\/:*?"<>|]/g,'_');
-  const file=new File([blob],filename,{type:blob.type||'video/mp4'});
-  if(navigator.share && (!navigator.canShare || navigator.canShare({files:[file]}))){
-   button.textContent='OPENING SHARE SHEET...';
-   await navigator.share({files:[file],title:'ClipAURA video for editing',text:'Source video from ClipAURA Studio'});
-   message('Choose ChatGPT in the iPad share sheet to attach the video to this conversation.');
-  }else{
-   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-   message('Video downloaded. In ChatGPT, tap + → Files and select it from Downloads.');
-  }
+  const filename=(shot?.filename||'clipaura-video.mp4').replace(/[\\\\/:*?"<>|]/g,'_');
+  objectUrl=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=objectUrl;a.download=filename;a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+  message('Your video download has started. In ChatGPT, tap + → Files and choose the video from Downloads. This avoids the iPad share-sheet permission block.');
  }catch(error){
-  if(error.name==='AbortError')message('Share cancelled. Your video remains in ClipAURA Studio.');
-  else message('Could not send video: '+error.message);
- }finally{button.disabled=false;button.textContent=original}
+  message('Could not prepare video download: '+error.message);
+ }finally{
+  if(objectUrl)setTimeout(()=>URL.revokeObjectURL(objectUrl),120000);
+  button.disabled=false;button.textContent=original;
+ }
 }
 async function revokeCinematicShotLinks(shotId,button){
  if(!confirm('Revoke every active review link for this video?'))return;
