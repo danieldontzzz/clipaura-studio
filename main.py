@@ -1975,6 +1975,34 @@ def cinematic_render(project_id: str, asset_id: str = Form(""),
             "shot_count": len(shots), "download": f"/api/exports/{output.name}"}
 
 
+# --- File handoff to ChatGPT / other iPad share-sheet destinations ---
+@app.get("/api/cinematic/shots/{shot_id}/download")
+def cinematic_download_shot_for_handoff(shot_id: str):
+    with conn() as c:
+        shot = c.execute(
+            "SELECT filename, file_path FROM cinematic_shots WHERE id=?",
+            (shot_id,)
+        ).fetchone()
+    if not shot:
+        raise HTTPException(404, "Video not found.")
+    path = Path(shot["file_path"]).resolve()
+    if not path.is_relative_to(UPLOADS.resolve()) or not path.is_file():
+        raise HTTPException(404, "Stored original video is unavailable.")
+    suffix = path.suffix.lower()
+    media_types = {
+        ".mp4": "video/mp4", ".mov": "video/quicktime",
+        ".m4v": "video/mp4", ".webm": "video/webm",
+        ".mkv": "video/x-matroska"
+    }
+    return FileResponse(
+        path,
+        media_type=media_types.get(suffix, "application/octet-stream"),
+        filename=Path(shot["filename"]).name,
+        content_disposition_type="attachment",
+        headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"}
+    )
+
+
 # --- Private, revocable video review links ---
 @app.post("/api/cinematic/shots/{shot_id}/share")
 def cinematic_share_shot(shot_id: str):
