@@ -80,6 +80,10 @@ async def owner_access_gate(request: Request, call_next):
     if path.startswith("/share/asset/"):
         return await call_next(request)
 
+    # Long-lived, revocable video review links are validated by their route.
+    if path.startswith("/share/video/"):
+        return await call_next(request)
+
     if path == "/login":
         return await call_next(request)
 
@@ -237,6 +241,12 @@ with conn() as c:
         start_seconds REAL NOT NULL DEFAULT 0, end_seconds REAL NOT NULL DEFAULT 0,
         position INTEGER NOT NULL DEFAULT 0, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY(project_id) REFERENCES cinematic_projects(id)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS cinematic_video_shares (
+        token_hash TEXT PRIMARY KEY, shot_id TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        revoked_at DATETIME DEFAULT NULL,
+        FOREIGN KEY(shot_id) REFERENCES cinematic_shots(id)
     )""")
 
 
@@ -1955,6 +1965,60 @@ def cinematic_render(project_id: str, asset_id: str = Form(""),
         raise HTTPException(500, "Cinematic render failed: " + result.stderr[-3500:])
     return {"ok": True, "duration_seconds": round(total_duration, 2),
             "shot_count": len(shots), "download": f"/api/exports/{output.name}"}
+
+
+# --- Private, revocable video review links ---
+@app.post("/api/cinematic/shots/{shot_id}/share")
+def cinematic_share_shot(shot_id: str):
+    with conn() as c:
+        shot = c.execute("SELECT id, filename, file_path FROM cinematic_shots WHERE id=?", (shot_id,)).fetchone()
+    if not shot:
+        raise HTTPException(404, "Video not found.")
+    path = Path(shot["file_path"]).resolve()
+    uploads_root = UPLOADS.resolve()
+    if not path.is_relative_to(uploads_root) or not path.is_file():
+        raise HTTPException(404, "Stored original video is unavailable.")
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    with conn() as c:
+        c.execute("INSERT INTO cinematic_video_shares(token_hash, shot_id) VALUES(?,?)", (token_hash, shot_id))
+    return {"ok": True, "filename": shot["filename"], "url": f"/share/video/{token}"}
+
+
+@app.get("/share/video/{token}")
+def cinematic_public_video_review(token: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{40,60}", token or ""):
+        raise HTTPException(404, "Review link not found.")
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    with conn() as c:
+        share = c.execute("""
+            SELECT s.filename, s.file_path
+            FROM cinematic_video_shares v
+            JOIN cinematic_shots s ON s.id=v.shot_id
+            WHERE v.token_hash=? AND v.revoked_at IS NULL
+        """, (token_hash,)).fetchone()
+    if not share:
+        raise HTTPException(404, "This video review link is invalid or has been revoked.")
+    path = Path(share["file_path"]).resolve()
+    if not path.is_relative_to(UPLOADS.resolve()) or not path.is_file():
+        raise HTTPException(404, "The original video is no longer available.")
+    suffix = path.suffix.lower()
+    media_types = {".mp4":"video/mp4", ".mov":"video/quicktime", ".m4v":"video/mp4",
+                   ".webm":"video/webm", ".mkv":"video/x-matroska"}
+    return FileResponse(path, media_type=media_types.get(suffix, "application/octet-stream"),
+                        filename=Path(share["filename"]).name, content_disposition_type="inline",
+                        headers={"Cache-Control":"private, no-store", "X-Robots-Tag":"noindex, nofollow"})
+
+
+@app.delete("/api/cinematic/shots/{shot_id}/share")
+def cinematic_revoke_shot_share(shot_id: str):
+    with conn() as c:
+        exists = c.execute("SELECT id FROM cinematic_shots WHERE id=?", (shot_id,)).fetchone()
+        if not exists:
+            raise HTTPException(404, "Video not found.")
+        c.execute("UPDATE cinematic_video_shares SET revoked_at=CURRENT_TIMESTAMP WHERE shot_id=? AND revoked_at IS NULL",
+                  (shot_id,))
+    return {"ok": True, "revoked": True}
 
 
 app.mount(
