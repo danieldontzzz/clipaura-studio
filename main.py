@@ -1820,7 +1820,15 @@ def cinematic_delete_shot(shot_id: str):
         shot = c.execute("SELECT * FROM cinematic_shots WHERE id=?", (shot_id,)).fetchone()
         if not shot:
             raise HTTPException(404, "Shot not found.")
+        # Revoke review links before removing the shot so old URLs stop working.
+        c.execute(
+            "UPDATE cinematic_video_shares SET revoked_at=CURRENT_TIMESTAMP "
+            "WHERE shot_id=? AND revoked_at IS NULL",
+            (shot_id,)
+        )
         c.execute("DELETE FROM cinematic_shots WHERE id=?", (shot_id,))
+        # Remove share records too; the shot and its links are no longer needed.
+        c.execute("DELETE FROM cinematic_video_shares WHERE shot_id=?", (shot_id,))
         remaining = c.execute(
             "SELECT COUNT(*) AS n FROM cinematic_shots WHERE file_path=?",
             (shot["file_path"],)
