@@ -721,11 +721,27 @@ async function loadCinematicShots(){
   renderCinematicShots();
  }catch(e){$('#cinematicShots').textContent='Could not load shots: '+e.message}
 }
-async function shareCinematicShot(shotId,button){
- const original=button.textContent;button.disabled=true;button.textContent='CREATING LINK...';
- try{const result=await api('/api/cinematic/shots/'+encodeURIComponent(shotId)+'/share',{method:'POST'});await navigator.clipboard.writeText(window.location.origin+result.url);message('Permanent private video link copied. Anyone with this link can view it until revoked.');button.textContent='✓ LINK COPIED'}
- catch(error){message('Could not create/copy video link: '+error.message);button.textContent=original}
- finally{button.disabled=false}
+async function sendCinematicShotToChatGPT(shotId,button){
+ const original=button.textContent;button.disabled=true;button.textContent='PREPARING VIDEO...';
+ try{
+  const response=await fetch('/api/cinematic/shots/'+encodeURIComponent(shotId)+'/download',{credentials:'same-origin'});
+  if(!response.ok){let detail='Could not prepare video ('+response.status+').';try{const data=await response.json();detail=data.detail||detail}catch{}throw new Error(detail)}
+  const blob=await response.blob();
+  const shot=cinematicShots.find(item=>item.id===shotId);
+  const filename=(shot?.filename||'clipaura-video.mp4').replace(/[\\/:*?"<>|]/g,'_');
+  const file=new File([blob],filename,{type:blob.type||'video/mp4'});
+  if(navigator.share && (!navigator.canShare || navigator.canShare({files:[file]}))){
+   button.textContent='OPENING SHARE SHEET...';
+   await navigator.share({files:[file],title:'ClipAURA video for editing',text:'Source video from ClipAURA Studio'});
+   message('Choose ChatGPT in the iPad share sheet to attach the video to this conversation.');
+  }else{
+   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   message('Video downloaded. In ChatGPT, tap + → Files and select it from Downloads.');
+  }
+ }catch(error){
+  if(error.name==='AbortError')message('Share cancelled. Your video remains in ClipAURA Studio.');
+  else message('Could not send video: '+error.message);
+ }finally{button.disabled=false;button.textContent=original}
 }
 async function revokeCinematicShotLinks(shotId,button){
  if(!confirm('Revoke every active review link for this video?'))return;
@@ -737,7 +753,7 @@ async function revokeCinematicShotLinks(shotId,button){
 function renderCinematicShots(){
  const root=$('#cinematicShots');
  if(!cinematicShots.length){root.innerHTML='No footage yet. Upload your first source above.';return}
- root.innerHTML=cinematicShots.map((s,i)=>'<div class="item" style="margin:12px 0"><div class="itemhead"><b>SHOT '+(i+1)+' · '+esc(s.filename)+'</b><span class="status">'+Number(s.duration).toFixed(1)+'s source</span></div><div class="grid"><div><label>IN (SECONDS)</label><input type="number" min="0" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.start_seconds).toFixed(1)+'" data-shot-start="'+esc(s.id)+'"></div><div><label>OUT (SECONDS)</label><input type="number" min="0.1" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.end_seconds).toFixed(1)+'" data-shot-end="'+esc(s.id)+'"></div></div><p class="muted">Selected duration: '+(Number(s.end_seconds)-Number(s.start_seconds)).toFixed(1)+' seconds</p><div class="actions"><button type="button" data-shot-up="'+esc(s.id)+'" '+(i===0?'disabled':'')+'>↑ MOVE UP</button><button type="button" data-shot-down="'+esc(s.id)+'" '+(i===cinematicShots.length-1?'disabled':'')+'>↓ MOVE DOWN</button><button type="button" data-shot-duplicate="'+esc(s.id)+'">＋ DUPLICATE SOURCE</button><button type="button" data-shot-share="'+esc(s.id)+'">🔗 COPY CHATGPT VIDEO LINK</button><button type="button" data-shot-revoke="'+esc(s.id)+'">REVOKE LINKS</button><button type="button" class="danger" data-shot-delete="'+esc(s.id)+'">DELETE VIDEO</button></div></div>').join('');
+ root.innerHTML=cinematicShots.map((s,i)=>'<div class="item" style="margin:12px 0"><div class="itemhead"><b>SHOT '+(i+1)+' · '+esc(s.filename)+'</b><span class="status">'+Number(s.duration).toFixed(1)+'s source</span></div><div class="grid"><div><label>IN (SECONDS)</label><input type="number" min="0" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.start_seconds).toFixed(1)+'" data-shot-start="'+esc(s.id)+'"></div><div><label>OUT (SECONDS)</label><input type="number" min="0.1" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.end_seconds).toFixed(1)+'" data-shot-end="'+esc(s.id)+'"></div></div><p class="muted">Selected duration: '+(Number(s.end_seconds)-Number(s.start_seconds)).toFixed(1)+' seconds</p><div class="actions"><button type="button" data-shot-up="'+esc(s.id)+'" '+(i===0?'disabled':'')+'>↑ MOVE UP</button><button type="button" data-shot-down="'+esc(s.id)+'" '+(i===cinematicShots.length-1?'disabled':'')+'>↓ MOVE DOWN</button><button type="button" data-shot-duplicate="'+esc(s.id)+'">＋ DUPLICATE SOURCE</button><button type="button" data-shot-send-chatgpt="'+esc(s.id)+'">↗ SEND TO CHATGPT</button><button type="button" data-shot-share="'+esc(s.id)+'">🔗 COPY PRIVATE REVIEW LINK</button><button type="button" data-shot-revoke="'+esc(s.id)+'">REVOKE LINKS</button><button type="button" class="danger" data-shot-delete="'+esc(s.id)+'">DELETE VIDEO</button></div></div>').join('');
 }
 $('#cinematicProjectForm').addEventListener('submit',async e=>{
  e.preventDefault();
@@ -746,7 +762,8 @@ $('#cinematicProjectForm').addEventListener('submit',async e=>{
 });
 $('#cinematicProjectSelect').addEventListener('change',async e=>{cinematicProjectId=e.target.value;await loadCinematicShots()});
 $('#cinematicShots').addEventListener('click',e=>{
- const share=e.target.closest('[data-shot-share]'), revoke=e.target.closest('[data-shot-revoke]');
+ const send=e.target.closest('[data-shot-send-chatgpt]'), share=e.target.closest('[data-shot-share]'), revoke=e.target.closest('[data-shot-revoke]');
+ if(send)sendCinematicShotToChatGPT(send.dataset.shotSendChatgpt,send);
  if(share)shareCinematicShot(share.dataset.shotShare,share);
  if(revoke)revokeCinematicShotLinks(revoke.dataset.shotRevoke,revoke);
 });
