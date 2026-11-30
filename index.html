@@ -722,25 +722,26 @@ async function loadCinematicShots(){
  }catch(e){$('#cinematicShots').textContent='Could not load shots: '+e.message}
 }
 async function sendCinematicShotToChatGPT(shotId,button){
- const original=button.textContent;button.disabled=true;button.textContent='PREPARING DOWNLOAD...';
- let objectUrl='';
- try{
-  const response=await fetch('/api/cinematic/shots/'+encodeURIComponent(shotId)+'/download',{credentials:'same-origin'});
-  if(!response.ok){let detail='Could not prepare video ('+response.status+').';try{const data=await response.json();detail=data.detail||detail}catch{}throw new Error(detail)}
-  const blob=await response.blob();
-  const shot=cinematicShots.find(item=>item.id===shotId);
-  const filename=(shot?.filename||'clipaura-video.mp4').replace(/[\\\\/:*?"<>|]/g,'_');
-  objectUrl=URL.createObjectURL(blob);
-  const a=document.createElement('a');a.href=objectUrl;a.download=filename;a.style.display='none';document.body.appendChild(a);a.click();a.remove();
-  message('Your video download has started. In ChatGPT, tap + → Files and choose the video from Downloads. This avoids the iPad share-sheet permission block.');
- }catch(error){
-  message('Could not prepare video download: '+error.message);
- }finally{
-  if(objectUrl)setTimeout(()=>URL.revokeObjectURL(objectUrl),120000);
-  button.disabled=false;button.textContent=original;
+  const original=button.textContent;button.disabled=true;button.textContent='CREATING PRIVATE LINK...';
+  try{
+   const result=await api('/api/cinematic/shots/'+encodeURIComponent(shotId)+'/share',{method:'POST'});
+   const fullUrl=new URL(result.url,window.location.origin).href;
+   try{
+    await navigator.clipboard.writeText(fullUrl);
+    message('Private video link copied. Paste it into this ChatGPT conversation so I can access the original video. No iPad download is needed.');
+    button.textContent='✓ LINK COPIED';
+   }catch(copyError){
+    window.prompt('Copy this private video link and paste it into ChatGPT:',fullUrl);
+    message('Your private video link is ready. Copy it from the prompt and paste it into this chat.');
+   }
+  }catch(error){
+   message('Could not create a ChatGPT video link: '+error.message);
+  }finally{
+   button.disabled=false;
+   if(button.textContent!=='✓ LINK COPIED')button.textContent=original;
+  }
  }
-}
-async function revokeCinematicShotLinks(shotId,button){
+ async function revokeCinematicShotLinks(shotId,button){
  if(!confirm('Revoke every active review link for this video?'))return;
  button.disabled=true;
  try{await api('/api/cinematic/shots/'+encodeURIComponent(shotId)+'/share',{method:'DELETE'});message('All review links for this video have been revoked.')}
@@ -750,7 +751,7 @@ async function revokeCinematicShotLinks(shotId,button){
 function renderCinematicShots(){
  const root=$('#cinematicShots');
  if(!cinematicShots.length){root.innerHTML='No footage yet. Upload your first source above.';return}
- root.innerHTML=cinematicShots.map((s,i)=>'<div class="item" style="margin:12px 0"><div class="itemhead"><b>SHOT '+(i+1)+' · '+esc(s.filename)+'</b><span class="status">'+Number(s.duration).toFixed(1)+'s source</span></div><div class="grid"><div><label>IN (SECONDS)</label><input type="number" min="0" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.start_seconds).toFixed(1)+'" data-shot-start="'+esc(s.id)+'"></div><div><label>OUT (SECONDS)</label><input type="number" min="0.1" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.end_seconds).toFixed(1)+'" data-shot-end="'+esc(s.id)+'"></div></div><p class="muted">Selected duration: '+(Number(s.end_seconds)-Number(s.start_seconds)).toFixed(1)+' seconds</p><div class="actions"><button type="button" data-shot-up="'+esc(s.id)+'" '+(i===0?'disabled':'')+'>↑ MOVE UP</button><button type="button" data-shot-down="'+esc(s.id)+'" '+(i===cinematicShots.length-1?'disabled':'')+'>↓ MOVE DOWN</button><button type="button" data-shot-duplicate="'+esc(s.id)+'">＋ DUPLICATE SOURCE</button><button type="button" data-shot-send-chatgpt="'+esc(s.id)+'">↗ SEND TO CHATGPT</button><button type="button" data-shot-share="'+esc(s.id)+'">🔗 COPY PRIVATE REVIEW LINK</button><button type="button" data-shot-revoke="'+esc(s.id)+'">REVOKE LINKS</button><button type="button" class="danger" data-shot-delete="'+esc(s.id)+'">DELETE VIDEO</button></div></div>').join('');
+ root.innerHTML=cinematicShots.map((s,i)=>'<div class="item" style="margin:12px 0"><div class="itemhead"><b>SHOT '+(i+1)+' · '+esc(s.filename)+'</b><span class="status">'+Number(s.duration).toFixed(1)+'s source</span></div><div class="grid"><div><label>IN (SECONDS)</label><input type="number" min="0" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.start_seconds).toFixed(1)+'" data-shot-start="'+esc(s.id)+'"></div><div><label>OUT (SECONDS)</label><input type="number" min="0.1" max="'+Number(s.duration).toFixed(3)+'" step="0.1" value="'+Number(s.end_seconds).toFixed(1)+'" data-shot-end="'+esc(s.id)+'"></div></div><p class="muted">Selected duration: '+(Number(s.end_seconds)-Number(s.start_seconds)).toFixed(1)+' seconds</p><div class="actions"><button type="button" data-shot-up="'+esc(s.id)+'" '+(i===0?'disabled':'')+'>↑ MOVE UP</button><button type="button" data-shot-down="'+esc(s.id)+'" '+(i===cinematicShots.length-1?'disabled':'')+'>↓ MOVE DOWN</button><button type="button" data-shot-duplicate="'+esc(s.id)+'">＋ DUPLICATE SOURCE</button><button type="button" data-shot-send-chatgpt="'+esc(s.id)+'">↗ SEND TO CHATGPT</button><button type="button" data-shot-share="'+esc(s.id)+'"><button type="button" data-shot-revoke="'+esc(s.id)+'">REVOKE LINKS</button><button type="button" class="danger" data-shot-delete="'+esc(s.id)+'">DELETE VIDEO</button></div></div>').join('');
 }
 $('#cinematicProjectForm').addEventListener('submit',async e=>{
  e.preventDefault();
